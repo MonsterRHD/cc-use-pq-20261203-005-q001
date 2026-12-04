@@ -8,12 +8,14 @@
 
 使用 Node.js 22.23.4 和内置 SQLite。无需第三方应用包。执行 `node --disable-warning=ExperimentalWarning bin/trust.mjs --help` 查看入口。选项 `--db` 在命令前指定本地数据库，每次请求从标准输入读一个 UTF-8 JSON 对象，结果在标准输出，失败时错误码与消息在标准错误。常规办理使用系统时间，`--at` 可为同一组离线材料提供受控核验时间。所有对外时间为带毫秒的 UTC。读请求可带 `reference` 和 `knownAt` 检查有效时刻与来件入账的区别，默认只使用参考时刻已经入账的信息。
 
-可运行 `npm test`、`npm run build` 和 `npm run acceptance`。最后一个命令用示例材料实际办理初始登记、两组终端核验、合法换证、证书临界状态、跨站隔离和审计重放。
+可运行 `npm test`、`npm run build`、`npm run acceptance` 和 `npm run boots`。`acceptance` 用示例材料实际办理初始登记、两组终端核验、合法换证、证书临界状态、跨站隔离和审计重放；`boots` 用合成的两次开机资料演示校时登记、补证前后证书期限对比、冲突不覆盖以及换证窗口影响复查。
 
 ## 关键输入
 
 - `initialize` 接收 `id`、`effectiveAt`、`observers`、`profiles` 和 `sites`。采集方登记 `id`、SPKI DER 的无填充 Base64URL 公钥 `publicKey` 和管辖 `sites`。每站值为 `id` 和 `services`，服务含 `id`、实际 TLS `hostname` 和适用终端组 `profiles`。终端组以 `id`、`roots`、`versions`、`signatures`、`ciphers`、`maxChain`、`maxEvidenceMinutes`、`maxClockUncertaintySeconds`、`minimumRemainingMinutes` 定义当前信任和提前维护要求。
-- `ingest` 接收 `body` 与 `signature`。签名使用 Ed25519 与 `messageFor` 的固定消息格式。来件 body 含 `id`、`observer`、由 `site/service/profile` 构成的 `scope`、`capturedAt`、`sni`、`clock` 和 `reply`。时钟偏移为 `offsetLowSeconds` 与 `offsetHighSeconds`，误差上界随 `driftPpm` 增长。超时 reply 只声明 `kind=timeout`。完整握手声明 `kind=handshake`、`tlsVersion`、`cipher`、`anchor`、`pathVerified` 和从叶证书开始的 `chain`，列表省略根。每个证书摘要含 `id`、`issuer`、`notBefore`、`notAfter`、`signature`、`usage` 和名称数组 `names`。摘要使用小写 64 位十六进制。
+- `ingest` 接收 `body` 与 `signature`。签名使用 Ed25519 与 `messageFor` 的固定消息格式。来件 body 含 `id`、`observer`、由 `site/service/profile` 构成的 `scope`、`capturedAt`、`sni`、`clock` 和 `reply`。时钟偏移为 `offsetLowSeconds` 与 `offsetHighSeconds`，误差上界随 `driftPpm` 增长。超时 reply 只声明 `kind=timeout`。完整握手声明 `kind=handshake`、`tlsVersion`、`cipher`、`anchor`、`pathVerified` 和从叶证书开始的 `chain`，列表省略根。每个证书摘要含 `id`、`issuer`、`notBefore`、`notAfter`、`signature`、`usage` 和名称数组 `names`。摘要使用小写 64 位十六进制。来件可带可选 `boot` 挂接到一次开机登记，此时证书时钟范围由开机锚点与已入账校时凭证共同决定，而不是只看来件自报偏移。
+- `boot-register` 由值班员登记一次实际开机，接收 `id`、`operator`、`scope`、`startedAt`、获准校时来源 `source` 和开机时的设备 `clock`（含 `driftPpm`）。开机是按终端组隔离的独立会话：直接修改时钟或登记新开机都不会把上一次开机的观察解释成已校时。`boot` 用 `id` 查询登记及其凭证。
+- `time-proof` 补交对应同一次开机的签署校时凭证，使用独立的 `proofMessageFor` 消息上下文。凭证 body 含 `id`、`observer`、`scope`、`boot`、`source`、`correctedAt` 和只有偏移上下界的 `clock`。来源必须与开机登记一致，核验范围必须相同，校时时刻不得早于启动。有效凭证与开机锚点区间相交时收窄有关证书的时钟范围；两份有效说明互相冲突时保留并集并标记 `conflicting_time_proofs`，后到凭证不能覆盖先到凭证。凭证只影响下一次决定：历史查询通过 `knownAt` 只使用当时已入账的凭证。重复提交同一信封幂等，同编号不同信封冲突。
 - `readiness` 接受 `scope`。完全在证书有效期内并且仍有充足时间时显示 safe，接近维护期限时显示 maintenance_due。如果时钟范围跨过证书边界，显示 clock_uncertain。超时、明确不合规、观测过期、同刻冲突和从未有证据各有独立结果。可用窗口右端不含边界，证据有自己的有效期，即使证书尚未过期也要补采。
 - `fleet` 可按站点、服务、终端组筛选并给出最近的安全使用期限。`certificate-use` 接受 `certificate` 摘要和相同筛选，区分现行依据包含该证书、曾在当前来件看到但不合规、另有安全路径，以及当前未确认。`timeline` 接受 `scope`、`start`、`end`，显示当时已知来件所能给出的状态区间，最长十四天。
 
@@ -21,5 +23,6 @@
 
 - `policy-propose` 接受 `id`、`operator`、`expectedPolicy`、完整 `candidate`。影响预览将现有证据与候选约束对照，结果不赋予新政策使用资格。另一位操作员用 `policy-resolve` 提交 `id`、`operator`、`decision`、`reportDigest`。影响证据已发生改变须重新提案。批准时若生效会中断已预约窗口，需要调整排期。新版本生效后须用新版本下的观察获得现行依据。
 - `maintenance-check` 与 `maintenance-book` 接受 `id`、`operator`、`start`、`end`，以及由 `scope` 和 `expectedLeaf` 组成的 `targets`。预约时每个终端组必须有覆盖窗口的依据，同一终端组不能重复占用。使用 `maintenance-close` 提交 `id`、`operator`、`decision`，窗口开始后每组独立取得可用的新证书观察才能确认 complete。cancel 只记录取消。
+- `maintenance-impact` 在补证等证据变化后复查所有尚未关闭的预约，可带 `id` 或站点、服务、终端组筛选。返回撑不到窗口结束的具体终端组、原因和需要重新安排的窗口；其余终端组列入 `unaffected`，仍照原计划进行。
 - `finding-open` 接受 `id`、`operator`、`scope`、`owner`。明确异常才可登记，同一核验范围只有一个未处置事项。经办人用 `finding-resolve` 提交 `id`、`operator`、`decision`、`reason`。recovered 需要登记以后采集的安全证据，closed 只记办结理由。
 - `observation`、`proposal`、`maintenance`、`finding` 用 `id` 查办结状态和依据。`audit` 通过 `after` 与 `limit` 分页，并返回当前锚点。独立保存锚点后可以使用 `verify` 的 `anchor` 参数确认日志未被截断到该点以前。工具在内存重放历史业务操作，以检查有内容的记录和业务判断能否得到同一条日志。外部锚点及数据库文件的可信访问权限仍需由使用方管理。

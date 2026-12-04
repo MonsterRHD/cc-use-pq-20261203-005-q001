@@ -34,6 +34,23 @@ export function publicEvent(event) {
     case 'maintenance-close':
       outcome = event.body.outcome;
       break;
+    case 'boot':
+      outcome = {
+        id: event.body.request.id,
+        scope: event.body.scope,
+        startedAt: iso(event.body.startedAt),
+        source: event.body.source,
+      };
+      break;
+    case 'time-proof':
+      outcome = {
+        id: event.body.request.body.id,
+        boot: event.body.boot,
+        scope: event.body.scope,
+        correctedAt: iso(event.body.correctedAt),
+        source: event.body.source,
+      };
+      break;
     default:
       throw new Error('未知审计事件');
   }
@@ -84,6 +101,8 @@ function replayOperation(projection, kind, body, at) {
     'maintenance-close': 'maintenance-close',
   };
   if (kind === 'observation') projection.write('ingest', body.receipt, at);
+  else if (kind === 'time-proof') projection.write('time-proof', body.request, at);
+  else if (kind === 'boot') projection.write('boot-register', body.request, at);
   else if (kind === 'policy') projection.write(body.origin === 'initialize' ? 'initialize' : 'policy-resolve', body.request, at);
   else {
     requireThat(Object.hasOwn(actions, kind), 'unknown_event', '审计中存在未知事件');

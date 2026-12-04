@@ -1,6 +1,6 @@
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { iso, minute, sha256 } from '../src/contracts/value.mjs';
-import { messageFor } from '../src/observations/receipt.mjs';
+import { messageFor, proofMessageFor } from '../src/observations/receipt.mjs';
 
 export const start = Date.parse('2026-11-30T07:00:00.000Z');
 export const at = (offset) => start + offset * minute;
@@ -18,7 +18,36 @@ export const anchors = { recent: keyId('root-current'), legacy: keyId('root-lega
 export function signer() {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const encoded = publicKey.export({ type: 'spki', format: 'der' }).toString('base64url');
-  return { encoded, envelope(body) { return { body, signature: sign(null, messageFor(body), privateKey).toString('base64url') }; } };
+  return {
+    encoded,
+    envelope(body) { return { body, signature: sign(null, messageFor(body), privateKey).toString('base64url') }; },
+    proofEnvelope(body) {
+      return { body, signature: sign(null, proofMessageFor(body), privateKey).toString('base64url') };
+    },
+  };
+}
+
+export function bootRegistration(id, startedMinute, options = {}) {
+  return {
+    id,
+    operator: 'desk-west',
+    scope: options.scope ?? scopes.current,
+    startedAt: time(startedMinute),
+    source: options.source ?? 'field-ticket',
+    clock: options.clock ?? { offsetLowSeconds: -30, offsetHighSeconds: 30, driftPpm: 0 },
+  };
+}
+
+export function timeProof(id, bootId, correctedMinute, options = {}) {
+  return {
+    id,
+    observer: options.observer ?? 'desk-west',
+    scope: options.scope ?? scopes.current,
+    boot: bootId,
+    source: options.source ?? 'field-ticket',
+    correctedAt: time(correctedMinute),
+    clock: options.clock ?? { offsetLowSeconds: -2, offsetHighSeconds: 2 },
+  };
 }
 
 export function policy(west, east, changes = {}) {

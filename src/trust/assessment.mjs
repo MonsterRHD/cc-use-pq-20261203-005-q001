@@ -1,5 +1,5 @@
 import { fingerprint, utc } from '../contracts/value.mjs';
-import { classifyTime } from './window.mjs';
+import { classifyTime, declaredClock } from './window.mjs';
 
 export function matchesName(certificateName, hostname) {
   if (!certificateName.startsWith('*.')) return certificateName === hostname;
@@ -42,9 +42,9 @@ export function diagnoseChain(reply, service, profile) {
   };
 }
 
-export function classify(receipt, target, at) {
+export function classify(receipt, target, at, clockModel = null) {
   const { body, capturedAt } = receipt;
-  const { reply, clock } = body;
+  const { reply } = body;
   const { service, profile } = target;
   if (body.sni !== service.hostname) {
     return { kind: 'blocked', reasons: ['sni_mismatch'] };
@@ -53,7 +53,8 @@ export function classify(receipt, target, at) {
   const chain = diagnoseChain(reply, service, profile);
   const identity = { leaf: chain.leaf, anchor: chain.anchor, chain: chain.chain };
   if (chain.issues.length) return { kind: 'blocked', reasons: chain.issues, ...identity };
-  return { ...classifyTime(clock, capturedAt, chain, profile, at), ...identity };
+  const model = clockModel ?? declaredClock(body.clock, capturedAt);
+  return { ...classifyTime(model, capturedAt, chain, profile, at), ...identity };
 }
 
 export function comparable(receipt) {

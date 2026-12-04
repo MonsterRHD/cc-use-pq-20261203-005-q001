@@ -5,7 +5,7 @@ import { canonical, utc } from '../src/contracts/value.mjs';
 import { authenticate, decodeEnvelope } from '../src/observations/receipt.mjs';
 import { classify, diagnoseChain, matchesName } from '../src/trust/assessment.mjs';
 import { binding, comparison, compilePolicy, inventory } from '../src/trust/policy.mjs';
-import { bounds, changesInWindow, classifyTime, forecast } from '../src/trust/window.mjs';
+import { anchoredClock, bounds, changesInWindow, classifyTime, declaredClock, forecast } from '../src/trust/window.mjs';
 import { anchors, at, certificate, clone, keyId, observation, policy,
   reply, scopes, signer, time } from '../examples/lab.mjs';
 
@@ -125,19 +125,46 @@ test('time rules combine reference, offset, drift, leaf and intermediate validit
 test('forecast uses exclusive limits with drift and exact threshold crossings', () => {
   const zero = at(0);
   const clock = { offsetLowSeconds: -2, offsetHighSeconds: 2, driftPpm: 5_000 };
+  const model = declaredClock(clock, zero);
   const interval = { start: zero - 1000, end: at(500) };
   const profile = { maxEvidenceMinutes: 240, maxClockUncertaintySeconds: 7, minimumRemainingMinutes: 1 };
-  const window = forecast(clock, zero, interval, profile);
+  const window = forecast(model, zero, interval, profile);
   assert.equal(window.valid, true);
-  assert.deepEqual(bounds(clock, zero, zero), { low: zero - 2000, high: zero + 2000 });
-  assert.equal(classifyTime(clock, zero, interval, profile, window.start - 1).kind, 'clock_uncertain');
-  assert.equal(classifyTime(clock, zero, interval, profile, window.start).kind, 'safe');
+  assert.deepEqual(bounds(model, zero), { low: zero - 2000, high: zero + 2000, conflict: false });
+  assert.equal(classifyTime(model, zero, interval, profile, window.start - 1).kind, 'clock_uncertain');
+  assert.equal(classifyTime(model, zero, interval, profile, window.start).kind, 'safe');
   assert.equal(window.deadline, 'clock_uncertainty');
-  assert.equal(classifyTime(clock, zero, interval, profile, window.end - 60_000).kind, 'safe');
-  assert.equal(classifyTime(clock, zero, interval, profile, window.end - 59_999).kind, 'maintenance_due');
-  assert.equal(classifyTime(clock, zero, interval, profile, window.end).reason, 'uncertainty_limit');
-  assert.ok(changesInWindow(clock, zero, interval, profile).includes(window.end - 59_999));
-  assert.equal(classifyTime(clock, zero, interval, profile, at(240)).kind, 'evidence_stale');
+  assert.equal(classifyTime(model, zero, interval, profile, window.end - 60_000).kind, 'safe');
+  assert.equal(classifyTime(model, zero, interval, profile, window.end - 59_999).kind, 'maintenance_due');
+  assert.equal(classifyTime(model, zero, interval, profile, window.end).reason, 'uncertainty_limit');
+  assert.ok(changesInWindow(model, zero, interval, profile).includes(window.end - 59_999));
+  assert.equal(classifyTime(model, zero, interval, profile, at(240)).kind, 'evidence_stale');
+});
+
+test('anchored clocks intersect narrowing proofs and keep a conflicting proof as an unresolved union', () => {
+  const zero = at(0);
+  const profile = { maxEvidenceMinutes: 240, maxClockUncertaintySeconds: 60, minimumRemainingMinutes: 0 };
+  const interval = { start: zero - 60_000, end: at(500) };
+  const boot = {
+    id: 'boot-one', startedAt: zero, source: 'field-ticket',
+    clock: { offsetLowSeconds: -90, offsetHighSeconds: 90, driftPpm: 0 },
+  };
+  const wide = anchoredClock(boot, []);
+  assert.deepEqual(bounds(wide, at(10)), { low: at(10) - 90_000, high: at(10) + 90_000, conflict: false });
+  assert.equal(classifyTime(wide, zero, interval, profile, at(10)).kind, 'clock_uncertain');
+  const narrowed = anchoredClock(boot, [
+    { correctedAt: at(5), source: 'field-ticket', clock: { offsetLowSeconds: -2, offsetHighSeconds: 2 } },
+  ]);
+  assert.deepEqual(bounds(narrowed, at(10)), { low: at(10) - 2_000, high: at(10) + 2_000, conflict: false });
+  assert.equal(classifyTime(narrowed, zero, interval, profile, at(10)).kind, 'safe');
+  const conflicting = anchoredClock(boot, [
+    { correctedAt: at(5), source: 'field-ticket', clock: { offsetLowSeconds: -2, offsetHighSeconds: 2 } },
+    { correctedAt: at(8), source: 'field-ticket', clock: { offsetLowSeconds: 20, offsetHighSeconds: 25 } },
+  ]);
+  const verdict = classifyTime(conflicting, zero, interval, profile, at(10));
+  assert.equal(verdict.kind, 'clock_uncertain');
+  assert.equal(verdict.reason, 'conflicting_time_proofs');
+  assert.equal(verdict.clockConflict, true);
 });
 
 test('terminal clock input and timeout data are explicitly scoped to the observation shape', () => {

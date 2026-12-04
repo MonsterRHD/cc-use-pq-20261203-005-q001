@@ -2,10 +2,12 @@ import { identifier, number, record, requireThat, utc } from './contracts/value.
 import { Journal } from './store/journal.mjs';
 import { parseScope } from './observations/receipt.mjs';
 import { registerObservation, showObservation } from './observations/inbox.mjs';
+import { bootStatus, registerBoot, registerTimeProof } from './observations/boots.mjs';
 import { certificateUse } from './operations/certificate-use.mjs';
 import { auditPage, replayAudit } from './operations/audit.mjs';
 import { findingStatus, openFinding, resolveFinding } from './operations/findings.mjs';
 import { bookMaintenance, closeMaintenance, inspectMaintenance, maintenanceStatus } from './operations/maintenance.mjs';
+import { maintenanceImpact } from './operations/maintenance-impact.mjs';
 import { activePolicy, initializePolicy, previousPolicy, proposePolicy, resolvePolicy, showProposal } from './operations/policy-review.mjs';
 import { evaluate, fleet } from './operations/readiness.mjs';
 import { timeline } from './operations/timeline.mjs';
@@ -13,6 +15,9 @@ import { timeline } from './operations/timeline.mjs';
 export const commands = {
   initialize: '登记初始政策',
   ingest: '验证并登记一份签署的终端观察',
+  'boot-register': '登记一次实际开机与获准的校时来源',
+  'time-proof': '补交绑定某次开机的签署校时凭证',
+  boot: '查询一次开机登记及其已入账凭证',
   observation: '核对单份观察的原判定',
   readiness: '查询终端组的现行或历史证据',
   fleet: '查看站点各组的结果及最早维护期限',
@@ -24,6 +29,7 @@ export const commands = {
   'maintenance-check': '预检计划内各组的维护条件',
   'maintenance-book': '登记符合条件的集体维护窗口',
   'maintenance-close': '确认各组已更换或取消维护',
+  'maintenance-impact': '复查补证后受影响的预约窗口与终端组',
   maintenance: '查询窗口及尚未确认的组',
   'finding-open': '记录一次需要明确处置的异常',
   'finding-resolve': '确认异常已恢复或办结',
@@ -71,6 +77,10 @@ export class TerminalTrust {
           return initializePolicy(journal, body, at);
         case 'ingest':
           return registerObservation(journal, (instant, known) => activePolicy(journal, instant, known), body, at);
+        case 'boot-register':
+          return registerBoot(journal, (instant, known) => activePolicy(journal, instant, known), body, at);
+        case 'time-proof':
+          return registerTimeProof(journal, (instant, known) => activePolicy(journal, instant, known), body, at);
         case 'policy-propose':
           return proposePolicy(journal, body, at);
         case 'policy-resolve':
@@ -94,6 +104,8 @@ export class TerminalTrust {
     switch (command) {
       case 'observation':
         return showObservation(journal, identifierRequest(raw, 'observation'));
+      case 'boot':
+        return bootStatus(journal, identifierRequest(raw, 'boot'), at);
       case 'proposal':
         return showProposal(journal, identifierRequest(raw, 'proposal'));
       case 'finding':
@@ -102,6 +114,8 @@ export class TerminalTrust {
         return maintenanceStatus(journal, identifierRequest(raw, 'maintenance'), at);
       case 'maintenance-check':
         return inspectMaintenance(journal, raw, at);
+      case 'maintenance-impact':
+        return maintenanceImpact(journal, raw, at);
       case 'timeline': {
         const result = timeline(journal, raw);
         requireThat(utc(raw.end) <= at, 'future_query', '时间线不能延伸到未来');
@@ -152,8 +166,8 @@ export class TerminalTrust {
     number(at, 'operation time', Date.UTC(2000, 0, 1), Date.UTC(2099, 11, 31, 23, 59, 59, 999));
     requireThat(Object.hasOwn(commands, command), 'unknown_command', '未知命令');
     if ([
-      'initialize', 'ingest', 'policy-propose', 'policy-resolve', 'maintenance-book',
-      'maintenance-close', 'finding-open', 'finding-resolve',
+      'initialize', 'ingest', 'boot-register', 'time-proof', 'policy-propose', 'policy-resolve',
+      'maintenance-book', 'maintenance-close', 'finding-open', 'finding-resolve',
     ].includes(command)) return this.write(command, raw, at);
     return this.#journal.snapshot(() => this.#read(command, raw, at));
   }

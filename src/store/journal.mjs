@@ -108,6 +108,24 @@ export class Journal {
     ).get(id));
   }
 
+  bootRecord(id, known = Number.MAX_SAFE_INTEGER) {
+    return stored(this.#db.prepare(
+      "SELECT * FROM journal WHERE kind='boot' AND subject=? AND at<=? ORDER BY seq LIMIT 1",
+    ).get(id, known));
+  }
+
+  timeProof(id) {
+    return stored(this.#db.prepare(
+      "SELECT * FROM journal WHERE kind='time-proof' AND json_extract(body,'$.request.body.id')=?",
+    ).get(id));
+  }
+
+  bootProofs(subject, bootId, known = Number.MAX_SAFE_INTEGER) {
+    return this.#db.prepare(
+      "SELECT * FROM journal WHERE kind='time-proof' AND subject=? AND json_extract(body,'$.boot')=? " +
+      'AND at<=? ORDER BY seq',
+    ).all(subject, bootId, known).map(stored);
+  }
   latest(kind, subject, at = Number.MAX_SAFE_INTEGER) {
     return stored(this.#db.prepare(
       'SELECT * FROM journal WHERE kind=? AND subject=? AND at<=? ORDER BY at DESC, seq DESC LIMIT 1',

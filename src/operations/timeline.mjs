@@ -1,9 +1,10 @@
 import { day, iso, record, requireThat, utc } from '../contracts/value.mjs';
 import { selectedEvidence } from '../observations/inbox.mjs';
+import { clockModelFor } from '../observations/boots.mjs';
 import { parseScope } from '../observations/receipt.mjs';
 import { diagnoseChain } from '../trust/assessment.mjs';
 import { binding, compilePolicy, scopeKey } from '../trust/policy.mjs';
-import { changesInWindow } from '../trust/window.mjs';
+import { changesInWindow, declaredClock } from '../trust/window.mjs';
 import { previousPolicy } from './policy-review.mjs';
 import { evaluate } from './readiness.mjs';
 
@@ -17,6 +18,20 @@ function pages(journal, kind, scope, at, consume) {
   }
 }
 
+function anchorPages(journal, scope, at, consume) {
+  const subject = scopeKey(scope);
+  let cursor = 0;
+  for (let entries; (entries = journal.events('boot', subject, at, cursor, 250)).length;) {
+    cursor = entries.at(-1).seq;
+    for (const event of entries) consume(event);
+  }
+  cursor = 0;
+  for (let entries; (entries = journal.events('time-proof', subject, at, cursor, 250)).length;) {
+    cursor = entries.at(-1).seq;
+    for (const event of entries) consume(event);
+  }
+}
+
 function archiveBoundaries(journal, scope, first, last) {
   const times = new Set([first, last]);
   const include = (instant) => {
@@ -25,8 +40,16 @@ function archiveBoundaries(journal, scope, first, last) {
   const policies = journal.policiesAt(last, last, false);
   for (const event of policies) include(Math.max(event.body.effectiveAt, event.at));
   pages(journal, 'observation', scopeKey(scope), last, (item) => include(item.at));
+  anchorPages(journal, scope, last, (item) => include(item.at));
   requireThat(times.size <= 2000, 'too_many_intervals', '时间区间包含过多事件，请缩短查询范围');
   return times;
+}
+
+function evidenceClockModel(journal, receipt, scope, known) {
+  const bootId = receipt.body.boot;
+  if (!bootId) return declaredClock(receipt.body.clock, receipt.capturedAt);
+  return clockModelFor(journal, scope, bootId, known) ??
+    declaredClock(receipt.body.clock, receipt.capturedAt);
 }
 
 function fillTimeBoundaries(journal, scope, times) {
@@ -44,7 +67,8 @@ function fillTimeBoundaries(journal, scope, times) {
     const { receipt } = entry;
     const diagnosis = diagnoseChain(receipt.body.reply, target.service, target.profile);
     if (diagnosis.issues.length) continue;
-    const shifts = changesInWindow(receipt.body.clock, receipt.capturedAt, diagnosis, target.profile);
+    const model = evidenceClockModel(journal, receipt, scope, first);
+    const shifts = changesInWindow(model, receipt.capturedAt, diagnosis, target.profile);
     for (const instant of shifts) {
       if (first < instant && instant < last) times.add(instant);
     }

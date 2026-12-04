@@ -1,6 +1,8 @@
 import { iso, requireThat } from '../contracts/value.mjs';
 import { selectedEvidence } from '../observations/inbox.mjs';
+import { clockModelFor } from '../observations/boots.mjs';
 import { classify, comparable, priority, usable } from '../trust/assessment.mjs';
+import { declaredClock } from '../trust/window.mjs';
 import { binding, inventory, scopeKey } from '../trust/policy.mjs';
 
 export function evaluate(journal, policy, scope, instant, known = instant, { previousPolicy = null } = {}) {
@@ -18,17 +20,28 @@ export function evaluate(journal, policy, scope, instant, known = instant, { pre
       evidenceIds: [],
     };
   }
-  return evaluateEvidence(target, records, base, instant);
+  return evaluateEvidence(journal, target, records, base, instant, known);
 }
 
-export function evaluateEvidence(target, records, base, instant) {
+export function evaluateEvidence(journal, target, records, base, instant, known = instant) {
   const capturedAt = records[0].receipt.body.capturedAt;
   const evidenceIds = records.map(({ receipt }) => receipt.body.id).sort();
   const result = { ...base, capturedAt, evidenceIds };
   if (new Set(records.map(({ receipt }) => comparable(receipt))).size > 1) {
     return { ...result, kind: 'conflict' };
   }
-  return { ...result, ...classify(records[0].receipt, target, instant) };
+  const receipt = records[0].receipt;
+  const bootId = receipt.body.boot;
+  let clockModel = declaredClock(receipt.body.clock, capturedAt);
+  let clockBasis = { kind: 'declared' };
+  if (bootId) {
+    const model = clockModelFor(journal, receipt.body.scope, bootId, known);
+    if (model) {
+      clockModel = model;
+      clockBasis = { kind: 'boot', boot: bootId, proofCount: model.anchors.length - 1 };
+    }
+  }
+  return { ...result, clockBasis, ...classify(receipt, target, instant, clockModel) };
 }
 
 export function fleet(journal, policy, former, at, known, filters) {

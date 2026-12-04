@@ -59,7 +59,7 @@ function assessCandidate(journal, old, candidate, scope, at) {
   }
   const effectiveAt = iso(candidate.effectiveAt);
   if (refused.length) return { current, estimate: { kind: 'evidence_needs_replacement', refused, effectiveAt } };
-  const estimate = evaluateEvidence(target, accepted, { at: effectiveAt }, candidate.effectiveAt);
+  const estimate = evaluateEvidence(journal, target, accepted, { at: effectiveAt }, candidate.effectiveAt, at);
   return { current, estimate };
 }
 
